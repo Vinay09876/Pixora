@@ -62,4 +62,4 @@ Upload long-form content (podcasts, streams, webinars) and get short, shareable 
 ## Author
 
 **Vinay Ippakayala**
-[Portfolio](https://ai-portfolio-psi-black.vercel.app) · [GitHub](https://github.com/Vinay09876) · [LinkedIn](https://www.linkedin.com/in/vinayippakayala)
+[Portfolio](https://portfolio.vinaycode.com) · [GitHub](https://github.com/Vinay09876) · [LinkedIn](https://www.linkedin.com/in/vinayippakayala)
