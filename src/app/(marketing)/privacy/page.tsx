@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { publicPageMetadata } from "@/lib/seo";
 import { LEGAL_ROUTES, ROUTES, SITE } from "@/lib/constants";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Privacy Policy",
   description: "How Pixora collects, processes, and protects your personal data and generation inputs.",
-};
+  path: "/privacy",
+});
 
 export default function PrivacyPolicyPage() {
   const lastUpdated = "November 11, 2026";

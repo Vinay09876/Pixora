@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import { auth } from "@/lib/auth";
+import { NO_INDEX } from "@/lib/seo";
 import { redirectSignedOut } from "@/lib/session-guard";
 import { getWalletSummary } from "@/features/credits/queries";
 import { getProfile } from "@/features/users/queries";
@@ -8,6 +10,9 @@ import { Sidebar } from "@/components/dashboard/sidebar";
 import { LogoutButton } from "@/components/dashboard/logout-button";
 import { MotionProvider } from "@/components/ui/motion-provider";
 import { ActiveJobRibbon } from "@/components/dashboard/active-job-ribbon";
+
+/** Signed-in workspace pages are private and must never be indexed. */
+export const metadata: Metadata = { robots: NO_INDEX };
 
 /**
  * Authoritative guard for every (dashboard) route. proxy.ts redirects early,

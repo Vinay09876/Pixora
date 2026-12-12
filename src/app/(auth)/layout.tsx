@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { DEFAULT_LOGIN_REDIRECT, ROUTES } from "@/lib/constants";
 import { Logo } from "@/components/ui/logo";
+
+/** Sign-in and registration screens are reachable by crawlers but must never appear in search results. */
+export const metadata: Metadata = { robots: { index: false, follow: true } };
 
 export default async function AuthLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const session = await auth();

@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { publicPageMetadata } from "@/lib/seo";
 import { LEGAL_ROUTES, ROUTES, SITE } from "@/lib/constants";
 import { DAILY_USER_IMAGE_LIMIT, PROMPT_MAX_LENGTH } from "@/features/generations/config";
 import { DEFAULT_DAILY_USER_VIDEO_LIMIT } from "@/features/video/config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Acceptable Use Policy",
   description: "Rules, safety standards, and prohibited content policies governing Pixora.",
-};
+  path: "/acceptable-use",
+});
 
 export default function AcceptableUsePolicyPage() {
   const lastUpdated = "November 11, 2026";

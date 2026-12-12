@@ -47,6 +47,11 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: getSecurityHeaders(),
       },
+      {
+        // API responses (JSON, signed asset redirects, downloads) must never appear in search results.
+        source: "/api/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
     ];
   },
 };

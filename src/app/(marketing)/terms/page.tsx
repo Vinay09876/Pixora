@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { publicPageMetadata } from "@/lib/seo";
 import { INITIAL_CREDITS, LEGAL_ROUTES, ROUTES, SITE } from "@/lib/constants";
 import { DAILY_USER_IMAGE_LIMIT, IMAGE_QUALITIES } from "@/features/generations/config";
 import { DEFAULT_DAILY_USER_VIDEO_LIMIT, DEFAULT_VIDEO_CREDIT_COST } from "@/features/video/config";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = publicPageMetadata({
   title: "Terms of Service",
   description: "Terms and conditions governing your access to and use of Pixora.",
-};
+  path: "/terms",
+});
 
 export default function TermsOfServicePage() {
   const lastUpdated = "November 11, 2026";
