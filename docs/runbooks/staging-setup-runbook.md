@@ -346,14 +346,15 @@ The clipper also needs its **worker process** (it is not an HTTP endpoint): run 
 
 ### Configuration Procedure
 
-Production is scheduled by the GitHub Actions workflow **`.github/workflows/production-cron.yml`** (₹0, no third-party actions, no checkout):
+Production is scheduled by the GitHub Actions workflow **`.github/workflows/production-cron.yml`** (₹0, no third-party actions, no checkout; only permission: `actions: read` for its own run history):
 - **Target**: `https://pixora-production.onrender.com/api/cron/<billing|video-webhooks|clipper>`
 - **HTTP Method**: `GET`, header `Authorization: Bearer <CRON_SECRET>`, no body.
 - **Triggers**: `17 * * * *` → health check + `billing`; `41 3 * * *` → health check + `video-webhooks` + `clipper`; `workflow_dispatch` (manual) → health check + all three.
-- **Health check first**: `GET /api/health` with retries (absorbs Render free-tier cold starts). If it fails, no cron endpoint is called.
+- **Health check first**: `GET /api/health` with retries for up to 10 minutes (absorbs Render free-tier cold starts). If it fails, no cron endpoint is called.
+- **Render refusing to wake the instance**: Render sometimes answers HTTP 429 with `x-render-routing: hibernate-rate-limited` instead of waking the sleeping free instance (the app is never reached). The health check retries every 60s; if Render still refuses after 10 minutes the run is **skipped with a warning** (no failure email), since every endpoint catches up on its next run. A final step fails the run only if no run has called the endpoints successfully for 24 hours (`STALE_AFTER_HOURS`), i.e. when it is no longer a blip.
 - **Secret**: repository secret **`PROD_CRON_SECRET`** (same value as Render's `CRON_SECRET`). It is passed via the step environment and fed to curl on stdin (`-H @-`), never on a command line or in logs. The run fails with a clear error if the secret is missing.
 - **No retries for cron calls** (avoids overlapping runs); response bodies are discarded; the log shows only the endpoint name and HTTP status; any non-2xx status fails the run (GitHub emails the failure).
-- **Safety**: `permissions: {}`, concurrency group `production-cron` (no overlap), 15-minute job timeout, runs only in `Vinay09876/AI-Generator` (not forks).
+- **Safety**: `permissions: actions: read`, concurrency group `production-cron` (no overlap), 25-minute job timeout, runs only in `Vinay09876/AI-Generator` (not forks).
 
 Operator setup: add the repository secret `PROD_CRON_SECRET` (Settings → Secrets and variables → Actions), push the workflow, then run it once via **Actions → Production cron → Run workflow** and confirm `health`, `billing`, `video-webhooks` and `clipper` all log `HTTP 200`.
 

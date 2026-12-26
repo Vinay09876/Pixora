@@ -1,12 +1,19 @@
 # Pixora production cron scheduler (Milestone 4, Work Item 4).
 #
 # Calls the existing authenticated cron endpoints of the production Render service. No checkout,
-# no third-party actions, no repository access (permissions: {}). See
-# docs/runbooks/staging-setup-runbook.md §6.
+# no third-party actions; the only permission is reading this workflow's own run history (for the
+# staleness check below). See docs/runbooks/staging-setup-runbook.md §6.
 #
 #   17 * * * *   -> health check, then /api/cron/billing
 #   41 3 * * *   -> health check, then /api/cron/video-webhooks and /api/cron/clipper
 #   manual run   -> health check, then all three
+#
+# Render free tier: the service sleeps when idle and the health check wakes it. Render sometimes
+# refuses that wake-up for a while (HTTP 429 with "x-render-routing: hibernate-rate-limited"); our
+# app is never reached. The health check then keeps retrying for up to 10 minutes, and if Render is
+# still refusing, the run is skipped with a warning instead of failing: every endpoint is safe to
+# call again and catches up on its next run. It only fails (and GitHub emails) if no run has
+# called the endpoints successfully for STALE_AFTER_HOURS, or on any other error.
 #
 # Requires the repository secret PROD_CRON_SECRET (same value as Render's CRON_SECRET).
 name: Production cron
@@ -17,7 +24,8 @@ on:
     - cron: "41 3 * * *"
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  actions: read
 
 concurrency:
   group: production-cron
@@ -28,7 +36,8 @@ jobs:
     name: Health check and cron endpoints
     if: github.repository == 'Vinay09876/Pixora'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Health check: up to ~12 min while Render refuses to wake; cron calls: up to 2 min each.
+    timeout-minutes: 25
     env:
       BASE_URL: https://pixora-production.onrender.com
     steps:
@@ -49,18 +58,46 @@ jobs:
           echo "Endpoints for this run: $endpoints"
 
       - name: Health check (wakes the Render instance)
+        id: health
         shell: bash
         run: |
-          # Retries absorb Render free-tier cold starts. Body discarded; status only.
-          code=$(curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            --max-time 120 --retry 3 --retry-delay 20 --retry-all-errors \
-            "$BASE_URL/api/health") || {
-            echo "::error::health check failed (HTTP ${code:-000}); cron endpoints were not called"
-            exit 1
-          }
-          echo "health: HTTP $code"
+          # Body discarded; status and headers only. Cold starts (timeouts, 5xx) are retried every
+          # 20s; Render refusing to wake the instance (429 hibernate-rate-limited) every 60s, so we
+          # don't keep adding wake-up attempts while it's refusing them.
+          headers=$(mktemp)
+          deadline=$((SECONDS + 600))
+          attempt=0
+          while :; do
+            attempt=$((attempt + 1))
+            code=$(curl --silent --output /dev/null --dump-header "$headers" --write-out '%{http_code}' \
+              --max-time 120 "$BASE_URL/api/health") || code="${code:-000}"
+            case "$code" in
+              2??)
+                echo "health: HTTP $code (attempt $attempt)"
+                echo "awake=true" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+            esac
+            if [ "$code" = "429" ] && grep -qi '^x-render-routing:[[:space:]]*hibernate-rate-limited' "$headers"; then
+              reason="render-wake-refused"; delay=60
+            else
+              reason="error"; delay=20
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then break; fi
+            echo "attempt $attempt: HTTP $code ($reason); retrying in ${delay}s"
+            sleep "$delay"
+          done
 
+          if [ "$reason" = "render-wake-refused" ]; then
+            echo "::warning::Render refused to wake the free instance for 10 minutes (HTTP 429 hibernate-rate-limited); cron endpoints skipped this run and catch up on the next one"
+            echo "awake=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::health check failed (HTTP $code after $attempt attempts); cron endpoints were not called"
+          exit 1
+
+      # Keep this step's name: the staleness check below looks it up in earlier runs.
       - name: Call cron endpoints
+        if: steps.health.outputs.awake == 'true'
         shell: bash
         env:
           CRON_SECRET: ${{ secrets.PROD_CRON_SECRET }}
@@ -85,3 +122,40 @@ jobs:
             esac
           done
           exit "$failed"
+
+      # Only when this run was skipped because Render wouldn't wake: fail (so GitHub emails) if no
+      # run has called the endpoints successfully for STALE_AFTER_HOURS - that's no longer a blip.
+      - name: Check how long since the endpoints last ran
+        if: steps.health.outputs.awake == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          STALE_AFTER_HOURS: "24"
+        run: |
+          api() { curl --silent --fail --max-time 30 -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" "$API/repos/$REPO/$1"; }
+          runs=$(api "actions/workflows/production-cron.yml/runs?status=completed&per_page=40") || {
+            echo "::warning::Couldn't read earlier runs; not checking staleness this time"
+            exit 0
+          }
+          last_ok=""
+          for id in $(echo "$runs" | jq -r --arg me "$RUN_ID" '.workflow_runs[] | select((.id|tostring) != $me) | .id'); do
+            ok=$(api "actions/runs/$id/jobs" | jq -r '[.jobs[].steps[]? | select(.name == "Call cron endpoints" and .conclusion == "success")] | length') || continue
+            if [ "${ok:-0}" -gt 0 ]; then
+              last_ok=$(echo "$runs" | jq -r --arg id "$id" '.workflow_runs[] | select((.id|tostring) == $id) | .run_started_at')
+              break
+            fi
+          done
+          if [ -z "$last_ok" ]; then
+            echo "::error::No successful cron call in the last 40 runs; Render keeps refusing to wake the instance - check the Render dashboard"
+            exit 1
+          fi
+          age_hours=$(( ( $(date -u +%s) - $(date -u -d "$last_ok" +%s) ) / 3600 ))
+          echo "Endpoints last called successfully at $last_ok (${age_hours}h ago)"
+          if [ "$age_hours" -ge "$STALE_AFTER_HOURS" ]; then
+            echo "::error::Cron endpoints haven't run for ${age_hours}h (Render keeps refusing to wake the instance) - check the Render dashboard"
+            exit 1
+          fi
