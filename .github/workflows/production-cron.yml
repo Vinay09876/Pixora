@@ -107,14 +107,36 @@ jobs:
             echo "::error::Repository secret PROD_CRON_SECRET is not set; no cron endpoint was called"
             exit 1
           fi
-          failed=0
-          for name in $ENDPOINTS; do
+          call() {
             # The Authorization header is written by the printf builtin to curl's stdin (-H @-), so
-            # the secret never appears in a process argument list or in the log. No retries: a cron
-            # call must not overlap with a retried copy of itself. Body discarded; status only.
+            # the secret never appears in a process argument list or in the log. Body discarded;
+            # status only. Sets $code (HTTP status, 000 if none) and $curl_exit.
+            curl_exit=0
             code=$(printf 'Authorization: Bearer %s\n' "$CRON_SECRET" \
               | curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-                  --max-time 120 --header @- "$BASE_URL/api/cron/$name") || code="${code:-000}"
+                  --max-time 120 --header @- "$BASE_URL/api/cron/$1") || curl_exit=$?
+            code="${code:-000}"
+          }
+          failed=0
+          for name in $ENDPOINTS; do
+            attempt=1
+            call "$name"
+            # Retries only when the request certainly ended without the app finishing it: a Render
+            # gateway error (502/503/504 - e.g. the just-woken free instance restarting) or no
+            # connection at all. Never after a timeout (curl exit 28), when the first call may
+            # still be running. Every endpoint is safe to repeat (atomic claims, leases).
+            while [ "$attempt" -le 2 ]; do
+              case "$code" in
+                502|503|504) ;;
+                000) [ "$curl_exit" -ne 28 ] || break ;;
+                *) break ;;
+              esac
+              echo "$name: HTTP $code (attempt $attempt); waiting 30s, re-checking health and retrying"
+              sleep 30
+              curl --silent --output /dev/null --max-time 120 "$BASE_URL/api/health" || true
+              attempt=$((attempt + 1))
+              call "$name"
+            done
             echo "$name: HTTP $code"
             case "$code" in
               2??) ;;
